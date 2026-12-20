@@ -1,0 +1,26 @@
+# python scrape.py run jobs.toml
+# Finished jobs are skipped when you re-run, so an interrupted run just continues.
+
+[[job]]
+type = "hashtag"
+target = "news"
+max_videos = 100
+comments = 100        # top-level comments per video (0 = none)
+
+[[job]]
+type = "user"
+target = "nasa"
+max_videos = 50
+
+# Keyword search needs a login first: python scrape.py login
+# [[job]]
+# type = "search"
+# target = "your keyword"
+# max_videos = 200
+# comments = 200
+# replies = true
+
+# [[job]]
+# type = "video"
+# target = ["https://www.tiktok.com/@user/video/1234567890123456789"]
+# comments = 500

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.vscode/
+.idea/
+
+# your data and TikTok login (keep private)
+output/
+cookies.txt
+tiktok_session.json
+jobs.toml
