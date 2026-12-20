@@ -1,0 +1,12 @@
+# Copy to terms.csv (git-ignored) and replace the placeholders.
+# type: hashtag | search | user | both (both = hashtag page + keyword search)
+# category: your design. Keep benign CONTROL terms so moderation rates have a baseline,
+#   and counter-speech terms (content ABOUT hate) to measure false positives.
+# source: cite the lexicon and version (e.g. Hatebase, HurtLex, ADL Hate Symbols DB).
+type,term,category,target_group,source,notes
+both,<explicit slur 1>,explicit,ethnicity,<lexicon name + version>,
+both,<coded term / dog whistle 1>,coded,religion,<lexicon name + version>,
+both,<misspelling / evasion variant of slur 1>,evasion,ethnicity,<derived from row 1>,algospeak variant
+both,stopasianhate,counter_speech,ethnicity,author,content about hate
+both,news,control,none,author,benign baseline
+both,cooking,control,none,author,benign baseline

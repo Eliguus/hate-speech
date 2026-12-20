@@ -10,3 +10,6 @@ output/
 cookies.txt
 tiktok_session.json
 jobs.toml
+study.toml
+terms.csv
+annotation/

@@ -12,6 +12,7 @@ import json
 import logging
 import random
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
@@ -27,6 +28,21 @@ FETCH_JS = """async (url) => {
     const r = await fetch(url, {credentials: 'include'});
     return [r.status, await r.text()];
 }"""
+
+
+# session facts TikTok reports in its page data; identifiers (wid, odinId ...) are left out
+CONTEXT_FIELDS = ("region", "language", "clusterRegion", "botType", "appType", "host")
+
+
+@dataclass
+class Capture:
+    """What one feed page (search / hashtag / profile) returned."""
+    items: list[dict] = field(default_factory=list)
+    metas: list[dict] = field(default_factory=list)   # each response minus its items
+    side: dict[str, dict] = field(default_factory=dict)
+    has_more: bool = True
+    notice: str = ""
+    empty_responses: int = 0
 
 
 class CaptchaError(RuntimeError):
@@ -159,32 +175,41 @@ class TikTokBrowser:
 
     def scroll_capture(self, url: str, endpoint: str,
                        extract: Callable[[dict], Iterable[dict]], max_items: int,
-                       idle_limit: int = 8) -> list[dict]:
+                       side_endpoints: tuple[str, ...] = (), idle_limit: int = 8) -> Capture:
         """Open ``url``, scroll, and collect items from ``endpoint`` responses.
 
         Stops at ``max_items``, when TikTok says there is no more, or after
         ``idle_limit`` scrolls without new items. Reloads once if nothing arrives.
+        Also keeps each response's metadata (everything but the items) and the
+        first response of each of ``side_endpoints`` (e.g. a hashtag's details).
         """
-        pending: list[dict] = []
+        pending: list[tuple[str, dict]] = []
+        cap = Capture()
 
         def on_response(resp) -> None:
-            if urlsplit(resp.url).path == endpoint:
+            path = urlsplit(resp.url).path
+            if path == endpoint or path in side_endpoints:
                 try:
-                    pending.append(resp.json())
+                    pending.append((path, resp.json()))
                 except Exception:  # empty body = TikTok refused this page
-                    pass
+                    cap.empty_responses += 1
 
         items: dict[str, dict] = {}
         self.context.on("response", on_response)
         try:
-            for _ in range(2):
+            for attempt in (1, 2):
                 self.goto(url)
                 idle, has_more = 0, True
                 while len(items) < max_items and idle < idle_limit and has_more:
                     self.page.wait_for_timeout(random.randint(1800, 3200))
                     before = len(items)
                     while pending:
-                        payload = pending.pop(0)
+                        path, payload = pending.pop(0)
+                        if path != endpoint:
+                            cap.side.setdefault(path, payload)
+                            continue
+                        cap.metas.append({k: v for k, v in payload.items()
+                                          if k not in ("itemList", "item_list", "data")})
                         for item in extract(payload):
                             items.setdefault(str(item.get("id")), item)
                         has_more = bool(payload.get("hasMore", payload.get("has_more", 1)))
@@ -197,12 +222,41 @@ class TikTokBrowser:
                     # wheel events scroll whatever is under the mouse: keep it on the feed
                     self.page.mouse.move(random.randint(560, 760), random.randint(420, 620))
                     self.page.mouse.wheel(0, random.randint(2200, 3200))
+                cap.has_more = has_more
                 if items:
                     break
-                log.info("Nothing loaded from %s; reloading once", url)
+                if attempt == 1:
+                    log.info("Nothing loaded from %s; reloading once", url)
+            cap.notice = self.visible_text()
         finally:
             self.context.remove_listener("response", on_response)
-        return list(items.values())[:max_items]
+        cap.items = list(items.values())[:max_items]
+        return cap
+
+    def visible_text(self, limit: int = 600) -> str:
+        """Start of the page's visible text (where TikTok shows notices/warnings)."""
+        try:
+            main = self.page.locator("main")
+            box = main.first if main.count() else self.page.locator("body")
+            return " | ".join(line.strip() for line in box.inner_text(timeout=5000).splitlines()
+                              if line.strip())[:limit]
+        except PlaywrightError:
+            return ""
+
+    def screenshot(self, path: str | Path) -> str | None:
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=str(path))
+            return str(path)
+        except PlaywrightError:
+            return None
+
+    def tiktok_context(self) -> dict:
+        """What TikTok reports about this session (region, language ...), no identifiers."""
+        if not self.page.url.startswith("https://www.tiktok.com"):
+            self.goto("https://www.tiktok.com/explore")
+        ctx = (self.page_data() or {}).get("__DEFAULT_SCOPE__", {}).get("webapp.app-context", {})
+        return {k: ctx.get(k) for k in CONTEXT_FIELDS if k in ctx}
 
     def page_data(self) -> dict | None:
         """The JSON TikTok embeds in the current page (used for single videos)."""
